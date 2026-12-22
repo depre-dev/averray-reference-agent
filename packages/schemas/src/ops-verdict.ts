@@ -30,7 +30,7 @@ export type VerdictTone = "ok" | "degraded" | "red" | "awaiting";
  * itself decides the fault has persisted long enough to red, which is a claim
  * about REACHABILITY and is worded as one.
  *
- * Absent ⇒ observed. Producers that predate the field are unaffected.
+ * Explicit observed readings override awaiting-data prose. Absent retains legacy inference.
  */
 export type VerdictReading = "observed" | "unknown";
 
@@ -152,6 +152,7 @@ export function isAwaitingProbe(probe: { status: VerdictStatus; detail: string; 
   // leads the verdict whatever else is true of it. A red WITH an unknown reading
   // is not silently downgraded; it is worded as unreachability instead of as a
   // verdict on the subject (see deriveOpsVerdict).
+  if (probe.reading === "observed") return false;
   if (probe.reading === "unknown") return probe.status !== "red";
   return probe.status === "degraded" && AWAITING_RE.test(probe.detail);
 }

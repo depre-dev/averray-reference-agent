@@ -325,7 +325,11 @@ export async function runReceiptSignatureProbe(input: {
     for (const row of chosen) {
       const labelId = row.sessionId ?? row.receiptId ?? "item";
       if (row.listed) check(`list ${labelId}`, row.listed);
-      if (row.sessionId) await fetchOne(`badges/${row.sessionId}`, `${base}/badges/${encodeURIComponent(row.sessionId)}`);
+      // Only an explicit rejection in the listed document rules out a badge.
+      const verdict = row.listed?.verdict;
+      const rejected = verdict !== null && typeof verdict === "object" && "outcome" in verdict
+        && verdict.outcome === "rejected";
+      if (row.sessionId && !rejected) await fetchOne(`badges/${row.sessionId}`, `${base}/badges/${encodeURIComponent(row.sessionId)}`);
       if (row.receiptId) await fetchOne(`receipts/${row.receiptId}`, `${base}/receipts/${encodeURIComponent(row.receiptId)}`);
     }
     return decideReceiptProbe({ checked, ids: chosen.length, failures, unchecked });
