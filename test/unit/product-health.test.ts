@@ -1,3 +1,7 @@
+import { readFileSync } from "node:fs";
+import { deriveOpsVerdict, isAwaitingProbe, probeCensus } from "@avg/schemas";
+import { probeOpsTone } from "../../packages/monitor-ui/src/lib/monitor/ops-model.js";
+import { opsDigestSummary } from "../../packages/monitor-ui/src/lib/monitor/ops-digest.js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { crossCheckLine } from "../../packages/monitor-ui/src/lib/monitor/ops-spec.js";
@@ -612,6 +616,46 @@ describe("deriveMoneyPathProbe", () => {
   const base = { maxStuck: 5, maxFailed24h: 3, maxStaleMinutes: 15, nowMs: NOW };
   const withSettlement = (s: NonNullable<ProductHealthPayload["settlement"]>): ProductHealthFetch =>
     fetched({ ...HEALTHY_BODY, settlement: s });
+
+  it.each([{ overdueReview: 1 }, { stuck: 1 }, { failed24h: 1 }])("keeps measured %j visible across the board", counts => {
+    const probe = deriveMoneyPathProbe(withSettlement({
+      waitingForMerge: 0, awaitingHumanReview: 3, overdueReview: 0, ...counts,
+    }), base);
+    expect(probe).toMatchObject({ reading: "observed", status: "degraded" });
+    expect(probe.detail).toContain("awaitingHumanReview 3");
+    expect(isAwaitingProbe(probe)).toBe(false);
+    expect(probeOpsTone(probe)).toBe("degraded");
+    expect(probeCensus([probe])).toBe("0 ok / 1 degraded / 0 red");
+    const verdict = deriveOpsVerdict({ probes: [probe], enabled: true, checks: 1 });
+    expect(verdict).toMatchObject({ reason: "probe-degraded", tone: "degraded" });
+    expect(verdict.sub).toContain(probe.detail);
+    const history = deriveProductHealthHistory([{ at: NOW, status: "degraded", probes: [probe] }], NOW);
+    expect(history.incidents).toMatchObject([{ probe: "money_path", severity: "degraded", endedAt: null }]);
+    const digest = opsDigestSummary({ enabled: true, at: NOW, checks: 1, status: "degraded", verdict, probes: [{ ...probe, sparkline: [] }] });
+    expect(digest.detail).toContain("awaitingHumanReview");
+  });
+
+  it("distinguishes legacy measured counts from stale, incomplete and unknown readings", () => {
+    for (const counts of [{ stuck: 1 }, { failed24h: 4 }, { stuck: 5 }, { settled24h: 2 }, { submittedNotSettled: 1 }]) {
+      expect(deriveMoneyPathProbe(withSettlement(counts), { ...base, previousSubmittedNotSettled: 1 }).reading).toBe("observed");
+    }
+    for (const h of [fetched({ status: "ok" }), withSettlement({ waitingForMerge: 1, overdueReview: 0 }),
+      withSettlement({ waitingForMerge: 1, overdueReview: 0, awaitingHumanReview: 2, asOf: "2026-07-04T00:00:00Z" })]) {
+      const probe = deriveMoneyPathProbe(h, base);
+      expect(probe.status).toBe("degraded");
+      expect(probe.reading).toBeUndefined();
+    }
+    const funnel = { name: "external_funnel", status: "ok" as const, detail: "1 awaiting review" };
+    expect(probeOpsTone(funnel)).toBe("ok");
+    expect(isAwaitingProbe({ ...funnel, status: "degraded" })).toBe(true);
+    expect(isAwaitingProbe({ ...funnel, status: "degraded", reading: "unknown" })).toBe(true);
+    expect(isAwaitingProbe({ ...funnel, status: "red", reading: "unknown" })).toBe(false);
+  });
+
+  it("both HTTP board and Hermes projections forward explicit readings", () => {
+    const source = readFileSync(new URL("../../services/slack-operator/src/index.ts", import.meta.url), "utf8");
+    expect(source.split("p.reading !== undefined ? { reading: p.reading } : {}")).toHaveLength(3);
+  });
 
   it("degraded when /health unreadable or the settlement block is absent", () => {
     expect(deriveMoneyPathProbe({ configured: true, reachable: false, httpOk: false, status: 0, url: "u" }, base).status).toBe("degraded");

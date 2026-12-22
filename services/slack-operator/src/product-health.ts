@@ -132,8 +132,7 @@ export interface ProbeResult {
   name: string;
   status: ProbeStatus;
   detail: string;
-  /** Absent ⇒ "observed". Only ever set to "unknown", and only by a probe that
-   *  genuinely could not take a reading. See ProbeReading. */
+  /** Explicit readings take precedence over legacy awaiting-data prose. */
   reading?: ProbeReading;
 }
 
@@ -1373,34 +1372,37 @@ export function deriveMoneyPathProbe(
     const claimed = claimedNotSubmitted !== undefined && claimedNotSubmitted > 0
       ? `; claimedNotSubmitted ${claimedNotSubmitted}`
       : "";
-    return { name, status, detail: `${review.detail}${stuckNote}${failedNote}${claimed}` };
+    return { name, status, ...(review.missing ? {} : { reading: "observed" as const }),
+      detail: `${review.detail}${stuckNote}${failedNote}${claimed}` };
   }
+  // Legacy payloads predate the entire review breakdown.
+  const measured = { name, reading: "observed" as const };
   if (config.maxStuck > 0 && stuck >= config.maxStuck) {
     return {
-      name,
+      ...measured,
       status: "red",
       detail: withGauges(`${stuck} jobs stuck (submitted, unsettled ≥ ${config.maxStuck})`),
     };
   }
   if (config.maxFailed24h > 0 && failed >= config.maxFailed24h) {
     return {
-      name,
+      ...measured,
       status: "red",
       detail: withGauges(`${failed} settlement failures in 24h (≥ ${config.maxFailed24h})`),
     };
   }
   if (stuck > 0 || failed > 0) {
     return {
-      name,
+      ...measured,
       status: "degraded",
       detail: withGauges(`stuck ${stuck}, failed24h ${failed}, settled24h ${settled}`),
     };
   }
   const healthyDetail = withGauges(`settled24h ${settled} (0 stuck, 0 failed)`);
   if (submittedBacklogSustained) {
-    return { name, status: "degraded", detail: healthyDetail };
+    return { ...measured, status: "degraded", detail: healthyDetail };
   }
-  return { name, status: "ok", detail: healthyDetail };
+  return { ...measured, status: "ok", detail: healthyDetail };
 }
 
 // A capabilityHealth value counts as "up" when it's one of these; anything else

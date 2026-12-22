@@ -932,7 +932,7 @@ async function handleHttpRequest(request: http.IncomingMessage, response: http.S
         // must be able to tell "the money path is degraded" from "we could not
         // read the money path" WITHOUT parsing the prose — that distinction is
         // the whole reason the field exists.
-        ...(p.reading === "unknown" ? { reading: p.reading } : {}),
+        ...(p.reading !== undefined ? { reading: p.reading } : {}),
         sparkline: probeSparkline(productHealthHistory, p.name, 30),
       })),
       // Structured Ops-board blocks (chain id / network / solvency / flow),
@@ -2025,7 +2025,7 @@ function currentProductHealthForHermes(): HermesProductHealthSnapshot | undefine
     probes: (last.probes ?? []).map((p) => ({
       name: p.name,
       status: p.status,
-      ...(p.reading === "unknown" ? { reading: p.reading } : {}),
+      ...(p.reading !== undefined ? { reading: p.reading } : {}),
       detail: p.detail,
     })),
   };

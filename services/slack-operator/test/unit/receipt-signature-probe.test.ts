@@ -270,3 +270,42 @@ function jsonFetch(route: (href: string) => { status: number; body: unknown }): 
     return { ok: status >= 200 && status < 300, status, json: async () => body };
   }) as typeof fetch;
 }
+
+describe("badge eligibility follows only the listed signed verdict", () => {
+  it.each([
+    ["rejected", "valid", "ok"],
+    ["rejected", "broken-list", "red"],
+    ["rejected", "broken-detail", "red"],
+    ["rejected", "missing-detail", "degraded"],
+    ["approved", "missing-badge", "degraded"],
+    ["approved", "broken-badge", "red"],
+    ["disputed", "missing-badge", "degraded"],
+    [undefined, "missing-badge", "degraded"],
+  ])("%s with %s yields %s", async (outcome, scenario, expected) => {
+    const docs = ["a", "b", "c"].map(sessionId => signed({ sessionId, receiptId: sessionId,
+      ...(outcome ? { verdict: { outcome } } : {}) }));
+    const requests: string[] = [];
+    const result = await runReceiptSignatureProbe({ apiBaseUrl: "https://api.example", fetchImpl: jsonFetch(href => {
+      const path = new URL(href).pathname;
+      if (path === "/.well-known/badge-receipt-jwks.json") return { status: 200, body: { keys: [published] } };
+      if (path === "/badges") return { status: 200, body: { items: docs.map((doc, i) => ({
+        schemaVersion: "averray.badge-list-item.v1", verdict: { outcome: outcome === "rejected" ? "approved" : "rejected" },
+        document: scenario === "broken-list" && !i ? { ...doc, altered: true } : doc,
+      })) } };
+      requests.push(path);
+      const doc = path.endsWith("/a") ? docs[0] : docs[1];
+      const kind = path.startsWith("/badges/") ? "badge" : "detail";
+      if (scenario === "missing-" + kind) return { status: 404, body: { error: "not_ready" } };
+      return { status: 200, body: scenario === "broken-" + kind ? { ...doc, altered: true } : doc };
+    }) });
+    expect(requests.filter(p => p.startsWith("/receipts/"))).toEqual(["/receipts/a", "/receipts/b"]);
+    expect(requests.filter(p => p.startsWith("/badges/"))).toEqual(outcome === "rejected" ? [] : ["/badges/a", "/badges/b"]);
+    expect(result.status).toBe(expected);
+    if (expected === "ok") expect(result.checked).toBe(4);
+    if (expected === "degraded") expect(result.detail).toContain("404");
+  });
+
+  it("never reports success without a verified document", () => {
+    expect(decideReceiptProbe({ ids: 2, checked: 0, failures: [] }).status).toBe("degraded");
+  });
+});
